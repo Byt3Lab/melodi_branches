@@ -1,0 +1,83 @@
+<link rel="stylesheet" href="{{ _url('static', {'module': 'melodi_branches', 'path': ['spa', 'branches', 'branches.css']}) }}">
+
+<div class="container-fluid py-3 px-3 px-md-4 melodi-branches-spa">
+  <script type="application/json" id="melodi-branches-i18n">{{ {
+    'title': t('branches.title', 'Agences & Succursales'),
+    'subtitle': t('branches.subtitle', 'Module autonome de gestion des agences, antennes locales, catégories et rattachements utilisateurs.'),
+    'refresh': t('branches.refresh', 'Actualiser'),
+    'seedDefaults': t('branches.seed_defaults', 'Initialiser'),
+    'seedConfirm': t('branches.seed_confirm', 'Créer les catégories par défaut et le Siège Principal ?'),
+    'seedSuccess': t('branches.seed_success', 'Structure d\'agences initialisée avec succès.'),
+    'newBranch': t('branches.new_branch', 'Nouvelle agence'),
+    'newCategory': t('branches.new_category', 'Nouvelle catégorie'),
+    'newAssignment': t('branches.new_assignment', 'Nouveau rattachement'),
+    'tabBranches': t('branches.tab_branches', 'Agences'),
+    'tabCategories': t('branches.tab_categories', 'Catégories'),
+    'tabAssignments': t('branches.tab_assignments', 'Rattachements'),
+    'kpiBranches': t('branches.kpi_branches', 'Agences'),
+    'kpiActive': t('branches.kpi_active', 'Actives'),
+    'kpiCategories': t('branches.kpi_categories', 'Catégories'),
+    'kpiAssignments': t('branches.kpi_assignments', 'Rattachements'),
+    'searchPlaceholder': t('branches.search_placeholder', 'Rechercher par code, nom, email...'),
+    'colCode': t('branches.col_code', 'Code'),
+    'colName': t('branches.col_name', 'Nom'),
+    'colCategory': t('branches.col_category', 'Catégorie'),
+    'colLocation': t('branches.col_location', 'Localisation'),
+    'colSource': t('branches.col_source', 'Origine'),
+    'colStatus': t('branches.col_status', 'Statut'),
+    'colActions': t('branches.col_actions', 'Actions'),
+    'colUser': t('branches.col_user', 'Utilisateur'),
+    'colBranch': t('branches.col_branch', 'Agence'),
+    'colRole': t('branches.col_role', 'Rôle'),
+    'badgeHq': t('branches.badge_hq', 'Siège'),
+    'statusActive': t('branches.status_active', 'Actif'),
+    'statusInactive': t('branches.status_inactive', 'Inactif'),
+    'fieldCode': t('branches.field_code', 'Code'),
+    'fieldName': t('branches.field_name', 'Nom'),
+    'fieldCategory': t('branches.field_category', 'Catégorie'),
+    'fieldCountry': t('branches.field_country', 'Code pays ISO'),
+    'fieldCurrency': t('branches.field_currency', 'Code devise'),
+    'fieldPhone': t('branches.field_phone', 'Téléphone'),
+    'fieldEmail': t('branches.field_email', 'Email'),
+    'fieldAddress': t('branches.field_address', 'Adresse'),
+    'fieldHq': t('branches.field_hq', 'Définir comme siège social'),
+    'fieldActive': t('branches.field_active', 'Actif'),
+    'fieldDescription': t('branches.field_description', 'Description'),
+    'fieldUserId': t('branches.field_user_id', 'ID Utilisateur'),
+    'fieldBranch': t('branches.field_branch', 'Agence'),
+    'fieldRole': t('branches.field_role', 'Rôle / Fonction'),
+    'fieldDefault': t('branches.field_default', 'Agence par défaut'),
+    'edit': t('branches.edit', 'Modifier'),
+    'delete': t('branches.delete', 'Supprimer'),
+    'save': t('branches.save', 'Enregistrer'),
+    'cancel': t('branches.cancel', 'Annuler'),
+    'deleteConfirm': t('branches.delete_confirm', 'Confirmer la suppression définitive ?'),
+    'savedSuccess': t('branches.saved_success', 'Enregistré avec succès.'),
+    'deletedSuccess': t('branches.deleted_success', 'Supprimé avec succès.'),
+    'emptyTitle': t('branches.empty_title', 'Aucune agence'),
+    'emptyDesc': t('branches.empty_desc', 'Ajoutez une agence ou utilisez le bouton d\'initialisation.')
+  } | tojson }}</script>
+
+  <div id="melodi-branches-app">
+    {# Squelette de chargement serveur (zéro FOUC avant hydratation MelodiJS) #}
+    <div class="ds-card p-3 p-md-4">
+      <div class="d-flex flex-column flex-md-row justify-content-between gap-3 mb-4">
+        <div>
+          <div class="ds-skeleton-line mb-2" style="width: 220px; height: 28px;"></div>
+          <div class="ds-skeleton-line" style="width: 300px; height: 16px;"></div>
+        </div>
+        <div class="ds-skeleton-line" style="width: 180px; height: 40px;"></div>
+      </div>
+      <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3"><div class="ds-skeleton-line" style="height: 76px;"></div></div>
+        <div class="col-6 col-md-3"><div class="ds-skeleton-line" style="height: 76px;"></div></div>
+        <div class="col-6 col-md-3"><div class="ds-skeleton-line" style="height: 76px;"></div></div>
+        <div class="col-6 col-md-3"><div class="ds-skeleton-line" style="height: 76px;"></div></div>
+      </div>
+      <div class="ds-skeleton-line mb-2" style="width: 100%; height: 48px;"></div>
+      <div class="ds-skeleton-line" style="width: 100%; height: 48px;"></div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="{{ _url('static', {'module': 'melodi_branches', 'path': ['spa', 'branches', 'app.js']}) }}"></script>

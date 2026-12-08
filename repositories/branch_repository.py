@@ -1,184 +1,273 @@
-from core.db import Repository
-from modules.melodi_branches.models.branch_model import BranchModel, UserBranchModel
-from core.orm import select
-from sqlalchemy import delete as sqla_delete
+from __future__ import annotations
 
-class BranchRepository(Repository):
-    async def get_all_branches(self, filters: dict | None = None):
-        from sqlalchemy.orm import joinedload
-        from modules.melodi_branches.models.branch_model import BranchCategoryModel
-        from modules.melodi_geo.models.geo_model import CityModel, RegionModel
-        from sqlalchemy import or_
+from typing import Any, Sequence
 
-        async with self.get_session() as session:
-            stmt = select(BranchModel).options(
-                joinedload(BranchModel.categories),
-                joinedload(BranchModel.currency)
+from sqlalchemy import delete as sqla_delete, func, or_, select, update as sqla_update
+
+from modules.melodi_branches.config import BranchConfig
+from modules.melodi_branches.models.branch_model import (
+    BranchCategoryModel,
+    BranchModel,
+    UserBranchModel,
+)
+
+
+class BranchRepository:
+    def __init__(self, module: Any) -> None:
+        self.module = module
+
+    def _clamp_pagination(self, limit: int | None, offset: int | None) -> tuple[int, int]:
+        lim = BranchConfig.DEFAULT_LIMIT if limit is None else max(1, min(int(limit), BranchConfig.MAX_LIMIT))
+        off = 0 if offset is None else max(0, int(offset))
+        return lim, off
+
+    async def get_stats(self) -> dict[str, int]:
+        async with self.module.app.db.get_session() as session:
+            branches = int((await session.execute(select(func.count(BranchModel.id)))).scalar() or 0)
+            active_branches = int(
+                (await session.execute(select(func.count(BranchModel.id)).where(BranchModel.is_active.is_(True)))).scalar()
+                or 0
             )
-            
-            if filters:
-                if filters.get("search"):
-                    search_val = f"%{filters['search'].lower()}%"
-                    stmt = stmt.where(
-                        (BranchModel.name.ilike(search_val)) |
-                        (BranchModel.description.ilike(search_val)) |
-                        (BranchModel.code.ilike(search_val))
+            categories = int((await session.execute(select(func.count(BranchCategoryModel.id)))).scalar() or 0)
+            assignments = int((await session.execute(select(func.count(UserBranchModel.id)))).scalar() or 0)
+            return {
+                "branches": branches,
+                "active_branches": active_branches,
+                "categories": categories,
+                "assignments": assignments,
+            }
+
+    # ─── Categories ────────────────────────────────────────────────────────────
+
+    async def list_categories(
+        self,
+        *,
+        search: str | None = None,
+        source_module: str | None = None,
+        active_only: bool = False,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> tuple[list[BranchCategoryModel], int]:
+        lim, off = self._clamp_pagination(limit, offset)
+        async with self.module.app.db.get_session() as session:
+            stmt = select(BranchCategoryModel)
+            if active_only:
+                stmt = stmt.where(BranchCategoryModel.is_active.is_(True))
+            if source_module:
+                stmt = stmt.where(BranchCategoryModel.source_module == source_module.strip())
+            if search:
+                q = search.strip().lower()
+                stmt = stmt.where(
+                    or_(
+                        func.lower(BranchCategoryModel.code).contains(q),
+                        func.lower(BranchCategoryModel.name).contains(q),
                     )
-                if filters.get("type"):
-                    stmt = stmt.join(BranchModel.categories).where(BranchCategoryModel.slug == filters["type"])
-                if filters.get("status"):
-                    is_active = (filters["status"] == "active")
-                    stmt = stmt.where(BranchModel.is_active == is_active)
+                )
+            total = int((await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0)
+            rows = (
+                await session.execute(stmt.order_by(BranchCategoryModel.name.asc()).limit(lim).offset(off))
+            ).scalars().all()
+            return list(rows), total
 
-                has_country = bool(filters.get("country_id") or filters.get("country"))
-                has_region = bool(filters.get("region_id") or filters.get("region"))
-                has_city = bool(filters.get("city_id") or filters.get("city"))
+    async def get_category(self, category_id: int, session: Any = None) -> BranchCategoryModel | None:
+        if session is not None:
+            return (await session.execute(select(BranchCategoryModel).where(BranchCategoryModel.id == int(category_id)))).scalar_one_or_none()
+        async with self.module.app.db.get_session() as own:
+            return (await own.execute(select(BranchCategoryModel).where(BranchCategoryModel.id == int(category_id)))).scalar_one_or_none()
 
-                if has_country or has_region or has_city:
-                    stmt = stmt.outerjoin(BranchModel.city_ref).outerjoin(CityModel.region)
+    async def get_category_by_code(self, code: str, session: Any = None) -> BranchCategoryModel | None:
+        norm = code.strip().upper()
+        if session is not None:
+            return (await session.execute(select(BranchCategoryModel).where(BranchCategoryModel.code == norm))).scalar_one_or_none()
+        async with self.module.app.db.get_session() as own:
+            return (await own.execute(select(BranchCategoryModel).where(BranchCategoryModel.code == norm))).scalar_one_or_none()
 
-                    if has_country:
-                        c_val = filters.get("country_id") or filters.get("country")
-                        stmt = stmt.where(
-                            or_(
-                                BranchModel.country.ilike(c_val),
-                                RegionModel.country_id == c_val,
-                                RegionModel.country_id.ilike(c_val)
-                            )
-                        )
-                    if has_region:
-                        r_val = filters.get("region_id") or filters.get("region")
-                        stmt = stmt.where(
-                            or_(
-                                BranchModel.state.ilike(r_val),
-                                CityModel.region_id == r_val,
-                                RegionModel.id == r_val
-                            )
-                        )
-                    if has_city:
-                        ci_val = filters.get("city_id") or filters.get("city")
-                        stmt = stmt.where(
-                            or_(
-                                BranchModel.city_id == ci_val,
-                                BranchModel.city.ilike(ci_val),
-                                CityModel.id == ci_val
-                            )
-                        )
-
-                if filters.get("currency"):
-                    stmt = stmt.where(BranchModel.currency_code == filters["currency"])
-                    
-            stmt = stmt.order_by(BranchModel.name)
-            res = await session.execute(stmt)
-            return list(res.unique().scalars().all())
-
-    async def get_branch_by_id(self, branch_id: str):
-        from sqlalchemy.orm import joinedload
-        async with self.get_session() as session:
-            stmt = select(BranchModel).options(
-                joinedload(BranchModel.categories),
-                joinedload(BranchModel.currency)
-            ).filter_by(branch_id=branch_id)
-            res = await session.execute(stmt)
-            return res.unique().scalars().first()
-
-    async def create_branch(self, data: dict, selected_types: list[str] | None = None):
-        from modules.melodi_branches.models.branch_model import BranchCategoryModel
-        async with self.get_session() as session:
-            b = BranchModel(**data)
-            if selected_types:
-                c_stmt = select(BranchCategoryModel).filter(BranchCategoryModel.slug.in_(selected_types))
-                c_res = await session.execute(c_stmt)
-                categories = list(c_res.scalars().all())
-                b.categories = categories
-            session.add(b)
+    async def create_category(self, data: dict[str, Any]) -> BranchCategoryModel:
+        async with self.module.app.db.get_session() as session:
+            obj = BranchCategoryModel(**data)
+            session.add(obj)
             await session.commit()
-            return b
+            await session.refresh(obj)
+            return obj
 
-    async def update_branch(self, branch_id: str, data: dict, selected_types: list[str] | None = None):
-        from modules.melodi_branches.models.branch_model import BranchCategoryModel
-        from sqlalchemy.orm import joinedload
-        async with self.get_session() as session:
-            stmt = select(BranchModel).options(joinedload(BranchModel.categories)).filter_by(branch_id=branch_id)
-            res = await session.execute(stmt)
-            b = res.unique().scalars().first()
-            if b:
-                for k, v in data.items():
-                    setattr(b, k, v)
-                if selected_types is not None:
-                    c_stmt = select(BranchCategoryModel).filter(BranchCategoryModel.slug.in_(selected_types))
-                    c_res = await session.execute(c_stmt)
-                    categories = list(c_res.scalars().all())
-                    b.categories = categories
-                await session.commit()
-                return b
-            return None
-
-    async def delete_branch(self, branch_id: str):
-        from sqlalchemy.orm import joinedload
-        async with self.get_session() as session:
-            stmt = select(BranchModel).options(joinedload(BranchModel.categories)).filter_by(branch_id=branch_id)
-            res = await session.execute(stmt)
-            b = res.unique().scalars().first()
-            if b:
-                await session.delete(b)
-                # Supprimer les affectations associées
-                await session.execute(sqla_delete(UserBranchModel).where(UserBranchModel.branch_id == branch_id))
-                await session.commit()
-                return True
-            return False
-
-    async def get_user_branches(self, user_id: str):
-        from sqlalchemy.orm import joinedload
-        async with self.get_session() as session:
-            stmt = select(UserBranchModel).options(joinedload(UserBranchModel.branch)).filter_by(user_id=user_id)
-            res = await session.execute(stmt)
-            return list(res.unique().scalars().all())
-
-    async def set_user_branches(self, user_id: str, branch_ids: list[str], default_branch_id: str | None = None):
-        async with self.get_session() as session:
-            # 1. Supprimer les anciennes affectations
-            await session.execute(sqla_delete(UserBranchModel).where(UserBranchModel.user_id == user_id))
-            
-            # 2. Insérer les nouvelles affectations
-            for bid in branch_ids:
-                is_default = (bid == default_branch_id)
-                ub = UserBranchModel(user_id=user_id, branch_id=bid, is_default=is_default)
-                session.add(ub)
-            
+    async def update_category(self, category_id: int, data: dict[str, Any]) -> BranchCategoryModel | None:
+        async with self.module.app.db.get_session() as session:
+            obj = await self.get_category(category_id, session=session)
+            if not obj:
+                return None
+            for k, v in data.items():
+                setattr(obj, k, v)
             await session.commit()
+            await session.refresh(obj)
+            return obj
 
-    async def get_branch_users(self, branch_id: str):
-        from base.models import UserModel
-        from modules.melodi_branches.models.branch_model import UserBranchModel
-        from sqlalchemy.orm import joinedload
-        async with self.get_session() as session:
-            stmt = select(UserModel).options(joinedload(UserModel.contact)).outerjoin(
-                UserBranchModel, UserBranchModel.user_id == UserModel.user_id
-            ).filter(
-                (UserBranchModel.branch_id == branch_id) | (UserModel.is_sudo == True)
-            )
-            res = await session.execute(stmt)
-            return list(res.unique().scalars().all())
+    async def delete_category(self, category_id: int, session: Any) -> None:
+        await session.execute(sqla_delete(BranchCategoryModel).where(BranchCategoryModel.id == int(category_id)))
 
-    async def add_user_to_branch(self, user_id: str, branch_id: str, is_default: bool = False):
-        from modules.melodi_branches.models.branch_model import UserBranchModel
-        async with self.get_session() as session:
-            stmt = select(UserBranchModel).filter_by(user_id=user_id, branch_id=branch_id)
-            existing = (await session.execute(stmt)).scalar_one_or_none()
-            if not existing:
-                ub = UserBranchModel(user_id=user_id, branch_id=branch_id, is_default=is_default)
-                session.add(ub)
-                await session.commit()
+    # ─── Branches ──────────────────────────────────────────────────────────────
 
-    async def remove_user_from_branch(self, user_id: str, branch_id: str):
-        from modules.melodi_branches.models.branch_model import UserBranchModel
-        async with self.get_session() as session:
-            await session.execute(
-                sqla_delete(UserBranchModel).where(
-                    UserBranchModel.user_id == user_id,
-                    UserBranchModel.branch_id == branch_id
+    async def list_branches(
+        self,
+        *,
+        search: str | None = None,
+        category_id: int | None = None,
+        parent_branch_id: str | None = None,
+        country_code: str | None = None,
+        source_module: str | None = None,
+        active_only: bool = False,
+        ids: Sequence[str] | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> tuple[list[BranchModel], int]:
+        lim, off = self._clamp_pagination(limit, offset)
+        async with self.module.app.db.get_session() as session:
+            stmt = select(BranchModel)
+            if active_only:
+                stmt = stmt.where(BranchModel.is_active.is_(True))
+            if category_id is not None:
+                stmt = stmt.where(BranchModel.category_id == int(category_id))
+            if parent_branch_id:
+                stmt = stmt.where(BranchModel.parent_branch_id == parent_branch_id.strip())
+            if country_code:
+                stmt = stmt.where(BranchModel.country_code == country_code.strip().upper())
+            if source_module:
+                stmt = stmt.where(BranchModel.source_module == source_module.strip())
+            if ids:
+                norm_ids = [str(i).strip() for i in ids if i]
+                if norm_ids:
+                    stmt = stmt.where(BranchModel.id.in_(norm_ids))
+            if search:
+                q = search.strip().lower()
+                stmt = stmt.where(
+                    or_(
+                        func.lower(BranchModel.code).contains(q),
+                        func.lower(BranchModel.name).contains(q),
+                        func.lower(func.coalesce(BranchModel.email, "")).contains(q),
+                        func.lower(func.coalesce(BranchModel.address, "")).contains(q),
+                    )
+                )
+
+            total = int((await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0)
+            rows = (
+                await session.execute(
+                    stmt.order_by(BranchModel.is_headquarters.desc(), BranchModel.name.asc())
+                    .limit(lim)
+                    .offset(off)
+                )
+            ).scalars().all()
+            return list(rows), total
+
+    async def get_branch(self, branch_id: str, session: Any = None) -> BranchModel | None:
+        if session is not None:
+            return (await session.execute(select(BranchModel).where(BranchModel.id == branch_id))).scalar_one_or_none()
+        async with self.module.app.db.get_session() as own:
+            return (await own.execute(select(BranchModel).where(BranchModel.id == branch_id))).scalar_one_or_none()
+
+    async def get_branch_by_code(self, code: str, session: Any = None) -> BranchModel | None:
+        norm = code.strip().upper()
+        if session is not None:
+            return (await session.execute(select(BranchModel).where(BranchModel.code == norm))).scalar_one_or_none()
+        async with self.module.app.db.get_session() as own:
+            return (await own.execute(select(BranchModel).where(BranchModel.code == norm))).scalar_one_or_none()
+
+    async def clear_hq_flag(self, session: Any) -> None:
+        await session.execute(sqla_update(BranchModel).values(is_headquarters=False))
+
+    async def create_branch(self, data: dict[str, Any], session: Any = None) -> BranchModel:
+        if session is not None:
+            obj = BranchModel(**data)
+            session.add(obj)
+            await session.flush()
+            await session.refresh(obj)
+            return obj
+        async with self.module.app.db.get_session() as own:
+            obj = BranchModel(**data)
+            own.add(obj)
+            await own.commit()
+            await own.refresh(obj)
+            return obj
+
+    async def update_branch(self, branch_id: str, data: dict[str, Any], session: Any = None) -> BranchModel | None:
+        if session is not None:
+            obj = await self.get_branch(branch_id, session=session)
+            if not obj:
+                return None
+            for k, v in data.items():
+                setattr(obj, k, v)
+            await session.flush()
+            await session.refresh(obj)
+            return obj
+        async with self.module.app.db.get_session() as own:
+            obj = await self.get_branch(branch_id, session=own)
+            if not obj:
+                return None
+            for k, v in data.items():
+                setattr(obj, k, v)
+            await own.commit()
+            await own.refresh(obj)
+            return obj
+
+    async def delete_branch(self, branch_id: str, session: Any) -> None:
+        await session.execute(sqla_delete(BranchModel).where(BranchModel.id == branch_id))
+
+    # ─── User-Branch Assignments ───────────────────────────────────────────────
+
+    async def list_assignments(
+        self,
+        *,
+        user_id: str | None = None,
+        branch_id: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> tuple[list[UserBranchModel], int]:
+        lim, off = self._clamp_pagination(limit, offset)
+        async with self.module.app.db.get_session() as session:
+            stmt = select(UserBranchModel)
+            if user_id:
+                stmt = stmt.where(UserBranchModel.user_id == str(user_id).strip())
+            if branch_id:
+                stmt = stmt.where(UserBranchModel.branch_id == str(branch_id).strip())
+            total = int((await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0)
+            rows = (
+                await session.execute(
+                    stmt.order_by(UserBranchModel.is_default.desc(), UserBranchModel.id.asc())
+                    .limit(lim)
+                    .offset(off)
+                )
+            ).scalars().all()
+            return list(rows), total
+
+    async def upsert_assignment(self, data: dict[str, Any]) -> UserBranchModel:
+        async with self.module.app.db.get_session() as session:
+            if data.get("is_default"):
+                await session.execute(
+                    sqla_update(UserBranchModel)
+                    .where(UserBranchModel.user_id == data["user_id"])
+                    .values(is_default=False)
+                )
+            res = await session.execute(
+                select(UserBranchModel).where(
+                    UserBranchModel.user_id == data["user_id"],
+                    UserBranchModel.branch_id == data["branch_id"],
                 )
             )
+            existing = res.scalar_one_or_none()
+            if existing:
+                for k, v in data.items():
+                    setattr(existing, k, v)
+                await session.commit()
+                await session.refresh(existing)
+                return existing
+            obj = UserBranchModel(**data)
+            session.add(obj)
             await session.commit()
+            await session.refresh(obj)
+            return obj
 
+    async def delete_assignment(self, assignment_id: int) -> bool:
+        async with self.module.app.db.get_session() as session:
+            res = await session.execute(
+                sqla_delete(UserBranchModel).where(UserBranchModel.id == int(assignment_id))
+            )
+            await session.commit()
+            return (res.rowcount or 0) > 0

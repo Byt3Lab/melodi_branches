@@ -1,15 +1,13 @@
 {
   "name": "melodi_branches",
-  "title": "MELODI Agences & Établissements",
-  "version": "1.0.0",
-  "description": "Gestion multi-agences, succursales, catégories d'établissements et rattachement des utilisateurs.",
+  "title": "MELODI Agences & Succursales",
+  "version": "2.0.0",
+  "description": "Gestion multi-agences, succursales, antennes et rattachement utilisateurs 100 % autonome avec API REST, VirtualFKs et traçabilité d'origine.",
   "author": "BYT3LAB",
   "category": "organization",
   "icon": "store",
   "depends": [
-    "base",
-    "melodi_geo",
-    "melodi_currency"
+    "base"
   ],
   "depends_python": []
 }
